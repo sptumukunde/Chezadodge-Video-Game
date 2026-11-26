@@ -516,12 +516,26 @@ def terrain_location(id, path, terrain_names, court_hint=None, keep_tris=150000,
     flatten(ters, best[1], best[2], best[3], 0, size=(20.0, 10.0), blend=6.0)
     bake_terrain(id, ters, (best[1], best[2], best[3]))
     for o in ters: o.name = "Terrain_" + o.name
+    # terrains must face up: Blender draws both sides, the game culls the back
+    for o in ters:
+        bm = bmesh.new(); bm.from_mesh(o.data)
+        bm.normal_update()
+        up = sum((o.matrix_world.to_3x3() @ f.normal).z * f.calc_area() for f in bm.faces)
+        if up < 0:
+            bmesh.ops.reverse_faces(bm, faces=bm.faces[:]); bm.to_mesh(o.data); o.data.update(); print("FLIPPED", o.name)
+        bm.free()
     decimate(ters, keep_tris)
     export(id, [o for o in ms if o.type == 'MESH' and not o.hide_render], meta={"courts": [to_godot(best[1], best[2], best[3], 0.0)]})
 
 
 def landscape(args):
-    terrain_location("landscape", D + "landscape_by_freak.blend", ["高度图"], keep_tris=180000)
+    def tidy(ms, ters):
+        for o in ms:
+            # the enclosing box is a fog volume in Blender (a solid wall in a game)
+            if o.name.startswith("立方体"): o.hide_render = True
+            # the pond: the game draws its own water there
+            if o.data.materials and o.data.materials[0] and "Water" in o.data.materials[0].name: o.name = "Lake"
+    terrain_location("landscape", D + "landscape_by_freak.blend", ["高度图"], keep_tris=180000, extra=tidy)
 
 
 def wonderful(args):
@@ -544,17 +558,33 @@ def desert(args):
 
 
 
-def clear_deck(objs, f, margin=2.5, low=0.3, high=3.2):
+def clear_deck(objs, f, margin=2.5, low=0.05, high=4.0):
+    """Remove whole pieces of deck furniture (connected parts) that stand on
+    or next to the court; the hull and the deck itself (one big part) stay."""
     _, cx, cy, z, a = f
     ca, sa = math.cos(math.radians(a)), math.sin(math.radians(a))
     hx, hy = 8.0 + margin, 3.2 + margin
     for o in objs:
         bm = bmesh.new(); bm.from_mesh(o.data); mw = o.matrix_world
-        kill = []
-        for v in bm.verts:
-            w = mw @ v.co; dx, dy = w.x - cx, w.y - cy
-            u = dx * ca + dy * sa; t = -dx * sa + dy * ca
-            if abs(u) <= hx and abs(t) <= hy and z + low < w.z < z + high: kill.append(v)
+        bm.verts.ensure_lookup_table()
+        seen = set(); kill = []
+        for v0 in bm.verts:
+            if v0.index in seen: continue
+            island = []; stack = [v0]; seen.add(v0.index)
+            while stack:
+                v = stack.pop(); island.append(v)
+                for e in v.link_edges:
+                    w = e.other_vert(v)
+                    if w.index not in seen: seen.add(w.index); stack.append(w)
+            ws = [mw @ v.co for v in island]
+            zmin = min(p.z for p in ws); zmax = max(p.z for p in ws)
+            if zmin < z + low or zmax > z + high or len(island) > 20000: continue
+            hit = False
+            for p in ws:
+                dx, dy = p.x - cx, p.y - cy
+                u = dx * ca + dy * sa; t = -dx * sa + dy * ca
+                if abs(u) <= hx and abs(t) <= hy: hit = True; break
+            if hit: kill.extend(island)
         if kill:
             bmesh.ops.delete(bm, geom=kill, context='VERTS'); bm.to_mesh(o.data); o.data.update()
             print("CLEARED", o.name, len(kill))
