@@ -221,12 +221,54 @@ def decimate(objs, keep_tris):
         md = o.modifiers.new("Dec", 'DECIMATE'); md.ratio = keep_tris / n; md.use_collapse_triangulate = True
 
 
+def sanitize_images(objs):
+    """Every texture an exported material uses is written to a plain-named PNG
+    first: packed images with non-ASCII names fail inside the glTF exporter,
+    which then writes textures without images (Godot refuses those files)."""
+    import re
+    done = {}
+    for o in objs:
+        if o.type != 'MESH': continue
+        for m in o.data.materials:
+            if not m or not m.use_nodes: continue
+            # roughness/metallic packed from mismatched images break the exporter:
+            # keep colour and normal maps, set a matte surface
+            for n in m.node_tree.nodes:
+                if n.type == 'BSDF_PRINCIPLED':
+                    for key, val in (("Roughness", 0.85), ("Metallic", 0.0)):
+                        inp = n.inputs.get(key)
+                        if inp and inp.links and any(l.from_node.type != 'TEX_IMAGE' or True for l in inp.links):
+                            src = inp.links[0].from_node
+                            if src.type == 'TEX_IMAGE' and src.image and src.image.size[0] >= 2048:
+                                m.node_tree.links.remove(inp.links[0]); inp.default_value = val
+            for n in m.node_tree.nodes:
+                if n.type != 'TEX_IMAGE' or not n.image or n.image in done: continue
+                im = n.image
+                safe = re.sub(r"[^A-Za-z0-9_]+", "_", im.name.rsplit(".", 1)[0]).strip("_") or "img"
+                safe = "%s_%d" % (safe, len(done))
+                try:
+                    if im.size[0] == 0: raise RuntimeError("empty")
+                    im.filepath_raw = WORK + safe + ".png"; im.file_format = 'PNG'; im.save()
+                    # a fresh 8-bit image read back from the file
+                    fresh = bpy.data.images.load(WORK + safe + ".png", check_existing=False)
+                    fresh.name = safe; fresh.colorspace_settings.name = im.colorspace_settings.name
+                    for mm in bpy.data.materials:
+                        if mm.use_nodes:
+                            for nn in mm.node_tree.nodes:
+                                if nn.type == 'TEX_IMAGE' and nn.image == im: nn.image = fresh
+                    done[im] = True; done[fresh] = True
+                except Exception as e:
+                    print("DROP IMAGE", im.name, e)
+                    m.node_tree.nodes.remove(n)
+
+
 def export(id, objs=None, meta=None, image_format='WEBP'):
     sc = bpy.context.scene
     for o in list(sc.objects): o.select_set(False)
     objs = objs or [o for o in sc.objects if o.type == 'MESH' and not o.hide_render]
     vl = set(bpy.context.view_layer.objects)
     objs = [o for o in objs if o in vl]
+    sanitize_images(objs)
     for o in objs: o.select_set(True)
     if objs: bpy.context.view_layer.objects.active = objs[0]
     path = OUT + id + ".glb"
@@ -489,7 +531,7 @@ def city(args):
     export("city", ms, meta={"courts": courts})
 
 
-def terrain_location(id, path, terrain_names, court_hint=None, keep_tris=150000, extra=None):
+def terrain_location(id, path, terrain_names, court_hint=None, keep_tris=150000, extra=None, image_format='WEBP'):
     open_blend(path)
     drop()
     # scatter systems (particles, geometry-node scatters) would be baked into
@@ -525,7 +567,7 @@ def terrain_location(id, path, terrain_names, court_hint=None, keep_tris=150000,
             bmesh.ops.reverse_faces(bm, faces=bm.faces[:]); bm.to_mesh(o.data); o.data.update(); print("FLIPPED", o.name)
         bm.free()
     decimate(ters, keep_tris)
-    export(id, [o for o in ms if o.type == 'MESH' and not o.hide_render], meta={"courts": [to_godot(best[1], best[2], best[3], 0.0)]})
+    export(id, [o for o in ms if o.type == 'MESH' and not o.hide_render], meta={"courts": [to_godot(best[1], best[2], best[3], 0.0)]}, image_format=image_format)
 
 
 def landscape(args):
@@ -535,7 +577,10 @@ def landscape(args):
             if o.name.startswith("立方体"): o.hide_render = True
             # the pond: the game draws its own water there
             if o.data.materials and o.data.materials[0] and "Water" in o.data.materials[0].name: o.name = "Lake"
-    terrain_location("landscape", D + "landscape_by_freak.blend", ["高度图"], keep_tris=180000, extra=tidy)
+        simplify_materials([o for o in ms if not o.hide_render])
+    # the heat-map textures do not survive the exporter's WebP encoder (it
+    # leaves the textures without images, which Godot rejects): PNG/JPEG here
+    terrain_location("landscape", D + "landscape_by_freak.blend", ["高度图"], keep_tris=180000, extra=tidy, image_format='AUTO')
 
 
 def wonderful(args):
@@ -642,6 +687,45 @@ def bake_procedural(objs, res=2048):
         bsdf = nm.node_tree.nodes["Principled BSDF"]; nm.node_tree.links.new(t.outputs[0], bsdf.inputs["Base Color"]); bsdf.inputs["Roughness"].default_value = 0.9
         o.data.materials.clear(); o.data.materials.append(nm)
         print("BAKED MATERIAL", o.name)
+
+
+
+def _upstream_image(sock, depth=0):
+    if depth > 8 or not sock.links: return None
+    nd = sock.links[0].from_node
+    if nd.type == 'TEX_IMAGE' and nd.image: return nd.image
+    for inp in nd.inputs:
+        im = _upstream_image(inp, depth + 1)
+        if im: return im
+    return None
+
+
+def simplify_materials(objs):
+    """Clean glTF-ready materials: the image behind Base Color, the normal map,
+    a matte surface. Used where a node graph is too tangled for the exporter."""
+    done = {}
+    for o in objs:
+        if o.type != 'MESH': continue
+        for i, m in enumerate(o.data.materials):
+            if not m or not m.use_nodes: continue
+            if m.name in done: o.data.materials[i] = done[m.name]; continue
+            bsdf = next((n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'), None)
+            if bsdf is None: continue
+            col = _upstream_image(bsdf.inputs["Base Color"])
+            nrm = None
+            nl = bsdf.inputs["Normal"].links
+            if nl and nl[0].from_node.type == 'NORMAL_MAP': nrm = _upstream_image(nl[0].from_node.inputs["Color"])
+            nm = bpy.data.materials.new(m.name + "_game"); nm.use_nodes = True
+            nt = nm.node_tree; p = nt.nodes["Principled BSDF"]
+            p.inputs["Roughness"].default_value = 0.8
+            if col:
+                t = nt.nodes.new("ShaderNodeTexImage"); t.image = col; nt.links.new(t.outputs[0], p.inputs["Base Color"])
+            else:
+                p.inputs["Base Color"].default_value = bsdf.inputs["Base Color"].default_value
+            if nrm:
+                t = nt.nodes.new("ShaderNodeTexImage"); t.image = nrm; nrm.colorspace_settings.name = 'Non-Color'
+                n2 = nt.nodes.new("ShaderNodeNormalMap"); nt.links.new(t.outputs[0], n2.inputs["Color"]); nt.links.new(n2.outputs[0], p.inputs["Normal"])
+            done[m.name] = nm; o.data.materials[i] = nm
 
 
 if __name__ == "__main__":
