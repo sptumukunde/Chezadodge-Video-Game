@@ -13,3 +13,11 @@ desert), exported by `tools/arenas/locations.py` from the scenes uploaded for
 the game. Their textures are capped at 4096 px and GPU-compressed (both the
 desktop and the mobile variants are in each pack), so every pack stays under
 100 MB.
+
+0.9.5b adds the five new characters (the Realism Cast) for the online APK:
+`hq_shared` (textures they share) and one pack per character (`hq_skinny`,
+`hq_rani`, `hq_hs003`, `hq_rh013`, `hq_afman`: model, own textures,
+animations), downloaded together on first launch. They are built by
+`tools/build_packs.gd -- chars` from game-ready, GPU-compressed data and carry
+the phone texture variants only (desktop and offline builds have the
+characters inside).
