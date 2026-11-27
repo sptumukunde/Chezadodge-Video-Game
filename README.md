@@ -6,3 +6,10 @@ built by `tools/build_packs.gd` from the worlds made with `tools/arenas/*.py`
 on the main branches (Poly Haven / ambientCG textures are CC0).
 
 `v1/` matches `Packs.VERSION = 1` in the game.
+
+0.9.5 adds the location worlds (Liberty Island, House 17.2, the yacht, the
+underground garage, the cyber city, Green Hills, wonderfulWorld and the
+desert), exported by `tools/arenas/locations.py` from the scenes uploaded for
+the game. Their textures are capped at 4096 px and GPU-compressed (both the
+desktop and the mobile variants are in each pack), so every pack stays under
+100 MB.
