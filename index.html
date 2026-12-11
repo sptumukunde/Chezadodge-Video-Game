@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8">
+		<meta name="robots" content="noindex, nofollow">
+		<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0">
+		<title>ChezaDodge Kwepena</title>
+		<style>
+html, body, #canvas {
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+body {
+	color: white;
+	background-color: black;
+	overflow: hidden;
+	touch-action: none;
+}
+
+#canvas {
+	display: block;
+}
+
+#canvas:focus {
+	outline: none;
+}
+
+#status, #status-splash, #status-progress {
+	position: absolute;
+	left: 0;
+	right: 0;
+}
+
+#status, #status-splash {
+	top: 0;
+	bottom: 0;
+}
+
+#status {
+	background-color: #101614;
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	align-items: center;
+	visibility: hidden;
+}
+
+#status-splash {
+	max-height: 100%;
+	max-width: 100%;
+	margin: auto;
+}
+
+#status-splash.show-image--false {
+	display: none;
+}
+
+#status-splash.fullsize--true {
+	height: 100%;
+	width: 100%;
+	object-fit: contain;
+}
+
+#status-splash.use-filter--false {
+	image-rendering: pixelated;
+}
+
+#status-progress, #status-notice {
+	display: none;
+}
+
+#status-progress {
+	bottom: 10%;
+	width: 50%;
+	margin: 0 auto;
+}
+
+#status-notice {
+	background-color: #5b3943;
+	border-radius: 0.5rem;
+	border: 1px solid #9b3943;
+	color: #e0e0e0;
+	font-family: 'Noto Sans', 'Droid Sans', Arial, sans-serif;
+	line-height: 1.3;
+	margin: 0 2rem;
+	overflow: hidden;
+	padding: 1rem;
+	text-align: center;
+	z-index: 1;
+}
+		</style>
+		<link id="-gd-engine-icon" rel="icon" type="image/png" href="index.icon.png" />
+<link rel="apple-touch-icon" href="index.apple-touch-icon.png"/>
+
+	</head>
+	<body>
+		<canvas id="canvas">
+			Your browser does not support the canvas tag.
+		</canvas>
+
+		<noscript>
+			Your browser does not support JavaScript.
+		</noscript>
+
+		<div id="status">
+			<img id="status-splash" class="show-image--true fullsize--false use-filter--true" src="index.png" alt="">
+			<progress id="status-progress"></progress>
+			<div id="status-notice"></div>
+		</div>
+
+		<script src="index.js"></script>
+		<script>
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":92623188,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const LOCK = {check: 'hQLvYbomE_XUek7G7CddU3-e_pSWwQ8zT6SMiVQETZ16YBIXN-nLZWY', text: 'cheza kwepena', size: 92623216};
+(function () {
+	const statusOverlay = document.getElementById('status');
+	const statusProgress = document.getElementById('status-progress');
+	const statusNotice = document.getElementById('status-notice');
+	let initializing = true;
+	function setStatusMode(mode) {
+		if (!initializing) return;
+		if (mode === 'hidden') { statusOverlay.remove(); initializing = false; return; }
+		statusOverlay.style.visibility = 'visible';
+		statusProgress.style.display = mode === 'progress' ? 'block' : 'none';
+		statusNotice.style.display = mode === 'notice' ? 'block' : 'none';
+	}
+	function notice(text) {
+		while (statusNotice.lastChild) statusNotice.removeChild(statusNotice.lastChild);
+		text.split('\n').forEach((line) => {
+			statusNotice.appendChild(document.createTextNode(line));
+			statusNotice.appendChild(document.createElement('br'));
+		});
+		setStatusMode('notice');
+		initializing = false;
+	}
+	function fail(err) {
+		console.error(err);
+		notice(err instanceof Error ? err.message : String(err || 'An unknown error occurred.'));
+	}
+	function bytes(s) {
+		s = s.replace(/-/g, '+').replace(/_/g, '/');
+		while (s.length % 4) s += '=';
+		const b = atob(s), u = new Uint8Array(b.length);
+		for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i);
+		return u;
+	}
+	function open(key, sealed) {
+		return crypto.subtle.decrypt({name: 'AES-GCM', iv: sealed.subarray(0, 12)}, key, sealed.subarray(12));
+	}
+	const m = /(?:^#|&)k=([A-Za-z0-9_-]{43})(?:&|$)/.exec(location.hash);
+	if (!m) { notice('This game link is incomplete.\nAsk for the full link.'); return; }
+	if (!(window.crypto && crypto.subtle)) { notice('This browser cannot open the game.\nTry a current Chrome, Edge, Firefox or Safari.'); return; }
+	const missing = Engine.getMissingFeatures({threads: false});
+	if (missing.length !== 0) {
+		notice('Error\nThe following features required to run Godot projects on the Web are missing:\n' + missing.join('\n'));
+		return;
+	}
+	// progress: the engine (index.wasm) and the locked game file together
+	let eCur = 0, eTot = GODOT_CONFIG.fileSizes['index.wasm'] || 0, gCur = 0, gTot = LOCK.size;
+	function progress() { statusProgress.value = eCur + gCur; statusProgress.max = Math.max(1, eTot + gTot); }
+	const engine = new Engine(Object.assign({}, GODOT_CONFIG, {
+		onProgress: function (current, total) { if (total > 0) { eCur = current; eTot = total; } progress(); },
+	}));
+	async function download(url) {
+		const res = await fetch(url);
+		if (!res.ok) throw new Error('The game could not be downloaded (' + res.status + ').\nCheck the connection and reload.');
+		const reader = res.body.getReader(), parts = [];
+		let got = 0;
+		for (;;) {
+			const r = await reader.read();
+			if (r.done) break;
+			parts.push(r.value); got += r.value.length; gCur = Math.min(got, gTot); progress();
+		}
+		const all = new Uint8Array(got);
+		let at = 0;
+		for (const p of parts) { all.set(p, at); at += p.length; }
+		return all;
+	}
+	async function unlock() {
+		const key = await crypto.subtle.importKey('raw', bytes(m[1]), {name: 'AES-GCM'}, false, ['decrypt']);
+		let ok = false;
+		try { ok = new TextDecoder().decode(await open(key, bytes(LOCK.check))) === LOCK.text; } catch (e) { ok = false; }
+		if (!ok) throw new Error('This game link is not valid.\nAsk for the full link again.');
+		return key;
+	}
+	setStatusMode('progress');
+	progress();
+	unlock().then(function (key) {
+		return Promise.all([
+			engine.init(GODOT_CONFIG.executable),
+			download('game.bin').then((sealed) => open(key, sealed)).then((pack) => engine.preloadFile(pack, 'index.pck')),
+		]);
+	}).then(function () {
+		return engine.start({args: ['--main-pack', 'index.pck']});
+	}).then(function () {
+		setStatusMode('hidden');
+	}, fail);
+}());
+		</script>
+	</body>
+</html>
