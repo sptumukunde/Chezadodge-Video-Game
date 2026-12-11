@@ -3,7 +3,12 @@
 	<head>
 		<meta charset="utf-8">
 		<meta name="robots" content="noindex, nofollow">
-		<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0">
+		<meta name="mobile-web-app-capable" content="yes">
+		<meta name="apple-mobile-web-app-capable" content="yes">
+		<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+		<meta name="apple-mobile-web-app-title" content="ChezaDodge Kwepena">
+		<link rel="manifest" href="manifest.webmanifest">
+		<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0, viewport-fit=cover">
 		<title>ChezaDodge Kwepena</title>
 		<style>
 html, body, #canvas {
@@ -112,8 +117,9 @@ body {
 
 		<script src="index.js"></script>
 		<script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":92623188,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
-const LOCK = {check: 'hQLvYbomE_XUek7G7CddU3-e_pSWwQ8zT6SMiVQETZ16YBIXN-nLZWY', text: 'cheza kwepena', size: 92623216};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":98377540,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const LOCK = {check: 'Yb7U0visHV1PKFke6Tmk3IuF5hqU-vp0IxwaetEEhIWhEVEdtrtLm5E', text: 'cheza kwepena', size: 98377568};
+const KEY_STORE = 'cheza-kwepena-key';
 (function () {
 	const statusOverlay = document.getElementById('status');
 	const statusProgress = document.getElementById('status-progress');
@@ -149,8 +155,42 @@ const LOCK = {check: 'hQLvYbomE_XUek7G7CddU3-e_pSWwQ8zT6SMiVQETZ16YBIXN-nLZWY', 
 	function open(key, sealed) {
 		return crypto.subtle.decrypt({name: 'AES-GCM', iv: sealed.subarray(0, 12)}, key, sealed.subarray(12));
 	}
+	// full screen: a browser allows it only from a tap or a key press, so the
+	// first one asks for it (on a phone that also hides the address bar); on a
+	// touch screen a later tap asks again after the player left full screen
+	const root = document.documentElement;
+	let fsAsked = false, fsBusy = false;
+	function fullScreen(e) {
+		const touch = e.type === 'touchend' || e.pointerType === 'touch' || e.pointerType === 'pen';
+		if ((fsAsked && !touch) || fsBusy || document.fullscreenElement || document.webkitFullscreenElement) return;
+		const req = root.requestFullscreen || root.webkitRequestFullscreen;
+		if (!req) return;
+		fsAsked = true; fsBusy = true;
+		let p = null;
+		try { p = req.call(root, {navigationUI: 'hide'}); } catch (err) { p = null; }
+		Promise.resolve(p).catch(() => {}).then(() => { fsBusy = false; });
+	}
+	['pointerup', 'touchend', 'keydown'].forEach((t) => window.addEventListener(t, fullScreen, true));
+	// the way the game is held, picked on its title screen (scripts/screen.gd):
+	// a phone's browser holds a page's turn only in full screen
+	let orient = null;
+	function holdOrient() {
+		if (!orient || !(document.fullscreenElement || document.webkitFullscreenElement)) return;
+		try {
+			const p = screen.orientation && screen.orientation.lock ? screen.orientation.lock(orient) : null;
+			if (p) p.catch(() => {});
+		} catch (err) { /* this browser cannot hold it */ }
+	}
+	window.cdOrient = function (m) { orient = m; holdOrient(); };
+	document.addEventListener('fullscreenchange', holdOrient);
+	document.addEventListener('webkitfullscreenchange', holdOrient);
+	// the key: from the link, else the one this browser kept when the full link
+	// was opened (a home-screen icon may start the page without it)
 	const m = /(?:^#|&)k=([A-Za-z0-9_-]{43})(?:&|$)/.exec(location.hash);
-	if (!m) { notice('This game link is incomplete.\nAsk for the full link.'); return; }
+	let kept = null;
+	try { kept = localStorage.getItem(KEY_STORE); } catch (e) { kept = null; }
+	const linkKey = m ? m[1] : (kept && /^[A-Za-z0-9_-]{43}$/.test(kept) ? kept : null);
+	if (!linkKey) { notice('This game link is incomplete.\nAsk for the full link.'); return; }
 	if (!(window.crypto && crypto.subtle)) { notice('This browser cannot open the game.\nTry a current Chrome, Edge, Firefox or Safari.'); return; }
 	const missing = Engine.getMissingFeatures({threads: false});
 	if (missing.length !== 0) {
@@ -179,10 +219,11 @@ const LOCK = {check: 'hQLvYbomE_XUek7G7CddU3-e_pSWwQ8zT6SMiVQETZ16YBIXN-nLZWY', 
 		return all;
 	}
 	async function unlock() {
-		const key = await crypto.subtle.importKey('raw', bytes(m[1]), {name: 'AES-GCM'}, false, ['decrypt']);
+		const key = await crypto.subtle.importKey('raw', bytes(linkKey), {name: 'AES-GCM'}, false, ['decrypt']);
 		let ok = false;
 		try { ok = new TextDecoder().decode(await open(key, bytes(LOCK.check))) === LOCK.text; } catch (e) { ok = false; }
 		if (!ok) throw new Error('This game link is not valid.\nAsk for the full link again.');
+		try { localStorage.setItem(KEY_STORE, linkKey); } catch (e) { /* private mode: the link still works */ }
 		return key;
 	}
 	setStatusMode('progress');
